@@ -9,6 +9,8 @@ import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 
+import java.time.LocalDate;
+
 @Entity
 @Getter
 @Setter
@@ -37,5 +39,9 @@ public class CompanyDetails {
 
     @Column( name = "Status")
     private String status;
+
+    @Column( name = "ExpiryDate")
+    private LocalDate expiryDate;
 }
+
 

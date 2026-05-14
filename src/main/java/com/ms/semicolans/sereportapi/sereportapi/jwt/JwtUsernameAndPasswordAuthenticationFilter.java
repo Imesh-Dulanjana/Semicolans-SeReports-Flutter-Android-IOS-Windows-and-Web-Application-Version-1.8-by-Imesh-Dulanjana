@@ -1,27 +1,31 @@
 package com.ms.semicolans.sereportapi.sereportapi.jwt;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.ms.semicolans.sereportapi.sereportapi.service.impl.ApplicationUserServiceImpl;
-import io.jsonwebtoken.Jwts;
-import jakarta.servlet.FilterChain;
-import jakarta.servlet.ServletException;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.time.LocalDate;
+import java.util.Date;
+
+import javax.crypto.SecretKey;
+
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
-import javax.crypto.SecretKey;
-import java.io.IOException;
-import java.time.LocalDate;
-import java.util.Date;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ms.semicolans.sereportapi.sereportapi.exception.CustomAuthenticationException;
+import com.ms.semicolans.sereportapi.sereportapi.service.impl.ApplicationUserServiceImpl;
+
+import io.jsonwebtoken.Jwts;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
 public class JwtUsernameAndPasswordAuthenticationFilter
         extends UsernamePasswordAuthenticationFilter {
 
-   private final AuthenticationManager authenticationManager;
+    private final AuthenticationManager authenticationManager;
     private final JwtConfig jwtConfig;
     private final SecretKey secretKey;
     private final ApplicationUserServiceImpl applicationUserService;
@@ -33,20 +37,31 @@ public class JwtUsernameAndPasswordAuthenticationFilter
         this.applicationUserService = applicationUserService;
     }
 
-
     @Override
     public Authentication attemptAuthentication(HttpServletRequest request,
                                                 HttpServletResponse response) throws AuthenticationException {
         try {
-
             UsernameAndPasswordAuthenticationRequest authenticationRequest =
                     new ObjectMapper().readValue(request.getInputStream(),
                             UsernameAndPasswordAuthenticationRequest.class);
 
-            // Validate pinnumber: loads user only if username + pinnumber match in DB.
-            // Throws UsernameNotFoundException (-> AuthenticationException) if pin is wrong.
+            // STEP 1: Validate username + password + pinnumber
+            // Throws exception if credentials don't match
             applicationUserService.loadUserByUsernameAndPinnumber(
                     authenticationRequest.getUsername(),
+                    authenticationRequest.getPinnumber()
+            );
+
+            // STEP 2: Validate SeReportsLogin access
+            // Throws exception if user doesn't have SeReportsLogin access
+            applicationUserService.validateSeReportsAccess(
+                    authenticationRequest.getUsername(),
+                    authenticationRequest.getPinnumber()
+            );
+
+            // STEP 3: Validate ExpiryDate
+            // Throws exception if subscription is expired
+            applicationUserService.validateSubscriptionExpiry(
                     authenticationRequest.getPinnumber()
             );
 
@@ -54,10 +69,15 @@ public class JwtUsernameAndPasswordAuthenticationFilter
                     authenticationRequest.getUsername(),
                     authenticationRequest.getPassword()
             );
-            Authentication authenticate = authenticationManager.authenticate(authentication);
-            return authenticate;
+            return authenticationManager.authenticate(authentication);
+
+        } catch (AuthenticationException e) {
+            // Re-throw Spring Security exceptions directly (e.g. UsernameNotFoundException)
+            throw e;
         } catch (Exception e) {
-            throw new RuntimeException(e);
+            // Wrap all other exceptions in CustomAuthenticationException so the
+            // failure handler can inspect the cause type and return the correct HTTP status
+            throw new CustomAuthenticationException(e.getMessage(), e);
         }
     }
 
