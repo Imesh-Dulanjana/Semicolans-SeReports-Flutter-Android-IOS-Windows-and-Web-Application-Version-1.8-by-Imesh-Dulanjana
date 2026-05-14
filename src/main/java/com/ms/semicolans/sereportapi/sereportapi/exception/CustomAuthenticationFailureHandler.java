@@ -25,40 +25,46 @@ public class CustomAuthenticationFailureHandler implements AuthenticationFailure
                                         HttpServletResponse response,
                                         AuthenticationException exception) throws IOException, ServletException {
 
-        log.error("========== AUTHENTICATION FAILED ==========");
-        log.error("Exception Type: {}", exception.getClass().getName());
+        log.error("\n\n========== AUTHENTICATION FAILED ==========");
+        log.error("Exception Type: {}", exception.getClass().getSimpleName());
         log.error("Message: {}", exception.getMessage());
 
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
 
         String message = exception.getMessage();
-        int statusCode = 401; // Default: invalid credentials
+        int statusCode = 401;
 
-        // Inspect the wrapped cause
-        Throwable cause = exception.getCause() != null ? exception.getCause() : exception;
+        // Check the CAUSE of the exception
+        Throwable cause = exception.getCause();
+        if (cause != null) {
+            log.error("Cause Type: {}", cause.getClass().getSimpleName());
+            log.error("Cause Message: {}", cause.getMessage());
 
-        log.debug("Cause Type: {}", cause.getClass().getName());
-        log.debug("Cause Message: {}", cause.getMessage());
-
-        if (cause instanceof PaymentRequiredException) {
-            statusCode = 402;
-            log.error("✗ PAYMENT REQUIRED (402): Subscription expired");
-        } else if (cause instanceof IllegalAccessException) {
-            statusCode = 403;
-            log.error("✗ FORBIDDEN (403): No SeReportsLogin access");
+            if (cause instanceof PaymentRequiredException) {
+                statusCode = 402;
+                log.error("→ HTTP 402 PAYMENT REQUIRED: Subscription expired");
+            } else if (cause instanceof IllegalAccessException) {
+                statusCode = 403;
+                log.error("→ HTTP 403 FORBIDDEN: No SeReportsLogin access");
+            } else {
+                statusCode = 401;
+                log.error("→ HTTP 401 UNAUTHORIZED: {}", cause.getClass().getSimpleName());
+            }
         } else {
-            log.error("✗ UNAUTHORIZED (401): Invalid credentials or unknown error");
+            statusCode = 401;
+            log.error("→ HTTP 401 UNAUTHORIZED: No cause, using exception message");
         }
 
         response.setStatus(statusCode);
 
-        final Map<String, Object> body = new HashMap<>();
+        Map<String, Object> body = new HashMap<>();
         body.put("code", statusCode);
         body.put("message", message != null ? message : "Authentication failed");
 
-        log.error("Response Status: {}, Message: {}", statusCode, message);
+        log.error("Response: {} | {}", statusCode, message);
+        log.error("========== END FAILURE HANDLER ==========\n");
 
-        final ObjectMapper mapper = new ObjectMapper();
+        ObjectMapper mapper = new ObjectMapper();
         mapper.writeValue(response.getOutputStream(), body);
     }
 }
