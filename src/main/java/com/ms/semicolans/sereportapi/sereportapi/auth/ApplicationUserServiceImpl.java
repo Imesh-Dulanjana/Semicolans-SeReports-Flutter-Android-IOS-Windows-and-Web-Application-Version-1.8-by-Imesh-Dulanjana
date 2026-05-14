@@ -1,26 +1,26 @@
 package com.ms.semicolans.sereportapi.sereportapi.service.impl;
 
-import static com.ms.semicolans.sereportapi.sereportapi.security.ApplicationUserRole.*;
-
-import java.time.LocalDate;
-import java.util.HashSet;
-import java.util.Optional;
-import java.util.Set;
-
+import com.ms.semicolans.sereportapi.sereportapi.auth.ApplicationUser;
+import com.ms.semicolans.sereportapi.sereportapi.entity.main.CompanyDetails;
+import com.ms.semicolans.sereportapi.sereportapi.exception.PaymentRequiredException;
+import com.ms.semicolans.sereportapi.sereportapi.repo.CompanyDetailsRepo;
+import com.ms.semicolans.sereportapi.sereportapi.repo.UserAccountsRepo;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
 
-import com.ms.semicolans.sereportapi.sereportapi.auth.ApplicationUser;
-import com.ms.semicolans.sereportapi.sereportapi.entity.main.CompanyDetails;
-import com.ms.semicolans.sereportapi.sereportapi.exception.PaymentRequiredException;
-import com.ms.semicolans.sereportapi.sereportapi.repo.CompanyDetailsRepo;
-import com.ms.semicolans.sereportapi.sereportapi.repo.UserAccountsRepo;
+import java.time.LocalDate;
+import java.util.HashSet;
+import java.util.Optional;
+import java.util.Set;
 
-import lombok.RequiredArgsConstructor;
+import static com.ms.semicolans.sereportapi.sereportapi.security.ApplicationUserRole.*;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class ApplicationUserServiceImpl implements UserDetailsService {
@@ -38,78 +38,78 @@ public class ApplicationUserServiceImpl implements UserDetailsService {
         }
     }
 
-    /**
-     * STEP 1: Loads user by username AND validates the pinnumber.
-     * Throws UsernameNotFoundException if no matching record is found.
-     * This validates: username + password + pinnumber match in tbl_UserAccounts
-     */
     public UserDetails loadUserByUsernameAndPinnumber(String username, String pinnumber)
             throws UsernameNotFoundException {
+        log.info("=== LOGIN STEP 1: Validating username + password + pinnumber ===");
+        log.debug("Username: {}, Pinnumber: {}", username, pinnumber);
+        
         Optional<CompanyDetails> systemUser = companyDetailsRepo.findByUserNameAndPinnumber(username, pinnumber);
         if (systemUser.isPresent()) {
+            log.info("✓ Step 1 PASSED: Credentials valid");
             return buildApplicationUserForSystemUser(systemUser.get());
         } else {
-            // HTTP 401: Invalid username, password or pin number
-            throw new UsernameNotFoundException(
-                    "Invalid Username, Password, or Pin Number.");
+            log.warn("✗ Step 1 FAILED: Invalid credentials");
+            throw new UsernameNotFoundException("Invalid Username, Password, or Pin Number.");
         }
     }
 
-    /**
-     * STEP 2: Validates that user has SeReportsLogin access in tbl_UserAccounts.
-     * The column contains 1 if access granted, or empty/null if no access.
-     * Throws IllegalAccessException if user doesn't have SeReportsLogin access.
-     */
     public void validateSeReportsAccess(String username, String pinnumber)
             throws IllegalAccessException {
+        log.info("=== LOGIN STEP 2: Validating SeReportsLogin access ===");
+        log.debug("Username: {}, Pinnumber: {}", username, pinnumber);
+        
         Optional<com.ms.semicolans.sereportapi.sereportapi.entity.main.UserAccounts> userAccount =
                 userAccountsRepo.findByUserNameAndPinnumber(username, pinnumber);
 
         if (!userAccount.isPresent()) {
+            log.warn("✗ Step 2 FAILED: User account not found");
             throw new IllegalAccessException("You do not have access for SeReports.");
         }
 
         com.ms.semicolans.sereportapi.sereportapi.entity.main.UserAccounts account = userAccount.get();
         String seReportsLogin = account.getSeReportsLogin();
 
-        // Check if SeReportsLogin column is 1 (access granted)
+        log.debug("SeReportsLogin value: '{}'", seReportsLogin);
+
         if (seReportsLogin == null || seReportsLogin.trim().isEmpty() || !seReportsLogin.trim().equals("1")) {
-            // HTTP 403: Valid credentials but no SeReportsLogin access
+            log.warn("✗ Step 2 FAILED: No SeReportsLogin access. Value: '{}'", seReportsLogin);
             throw new IllegalAccessException("You do not have access for SeReports.");
         }
+        
+        log.info("✓ Step 2 PASSED: SeReportsLogin access granted");
     }
 
-    /**
-     * STEP 3: Validates subscription expiry date from tbl_CompanyDetails.
-     * Matched by pinnumber. If ExpiryDate < today, subscription is expired.
-     * Throws PaymentRequiredException if subscription is expired.
-     */
     public void validateSubscriptionExpiry(String pinnumber)
             throws PaymentRequiredException {
+        log.info("=== LOGIN STEP 3: Validating subscription expiry ===");
+        log.debug("Pinnumber: {}", pinnumber);
+        
         Optional<CompanyDetails> companyDetails = companyDetailsRepo.findByPinnumber(pinnumber);
 
         if (!companyDetails.isPresent()) {
+            log.warn("✗ Step 3 FAILED: Company details not found for pinnumber: {}", pinnumber);
             throw new PaymentRequiredException("Company details not found.");
         }
 
         CompanyDetails company = companyDetails.get();
         java.time.LocalDate expiryDate = company.getExpiryDate();
+        
+        log.debug("Expiry Date from DB: {}", expiryDate);
+        log.debug("Today's Date: {}", LocalDate.now());
 
         if (expiryDate == null) {
+            log.warn("✗ Step 3 FAILED: Expiry date is NULL");
             throw new PaymentRequiredException("Expiry date not configured.");
         }
 
-        // Compare ExpiryDate with today
         if (expiryDate.isBefore(LocalDate.now())) {
-            // HTTP 402: Subscription expired
+            log.warn("✗ Step 3 FAILED: Subscription EXPIRED. ExpiryDate: {}, Today: {}", expiryDate, LocalDate.now());
             throw new PaymentRequiredException("Your SeReports Subscription has expired.");
         }
+        
+        log.info("✓ Step 3 PASSED: Subscription is VALID. Expires on: {}", expiryDate);
     }
 
-    /**
-     * Retrieves the full user account including all permission columns for the authenticated user.
-     * Called after successful login to populate the app's permission cache.
-     */
     public com.ms.semicolans.sereportapi.sereportapi.entity.main.UserAccounts getUserAccountByUsername(String username) {
         Optional<com.ms.semicolans.sereportapi.sereportapi.entity.main.UserAccounts> userAccount =
                 userAccountsRepo.findByUserName(username);
@@ -133,7 +133,7 @@ public class ApplicationUserServiceImpl implements UserDetailsService {
         } else {
             isActive = false;
         }
-        ApplicationUser user = new ApplicationUser(
+        return new ApplicationUser(
                 systemUser.getPassword().trim(),
                 systemUser.getUsername(),
                 grantedAuthorities,
@@ -143,6 +143,5 @@ public class ApplicationUserServiceImpl implements UserDetailsService {
                 isActive,
                 systemUser.getCompanyId()
         );
-        return user;
     }
 }
